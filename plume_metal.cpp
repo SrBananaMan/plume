@@ -2021,13 +2021,19 @@ namespace plume {
     }
 
     void MetalSwapChain::setVsyncEnabled(const bool vsyncEnabled) {
+#if !PLUME_IOS
         MetalAutoreleasePool releasePool;
         layer->setDisplaySyncEnabled(vsyncEnabled);
+#endif
     }
 
     bool MetalSwapChain::isVsyncEnabled() const {
+#if PLUME_IOS
+        return true;
+#else
         MetalAutoreleasePool releasePool;
         return layer->displaySyncEnabled();
+#endif
     }
 
     uint32_t MetalSwapChain::getWidth() const {
@@ -3779,6 +3785,9 @@ namespace plume {
         this->renderInterface = renderInterface;
 
         // Device Selection
+#if PLUME_IOS
+        mtl = MTL::CreateSystemDefaultDevice();
+#else
         NS::Array* devices = MTL::CopyAllDevices();
         MTL::Device *preferredDevice = nullptr;
         for (NS::UInteger i = 0; i < devices->count(); i++) {
@@ -3793,10 +3802,20 @@ namespace plume {
         mtl = preferredDevice ? preferredDevice : MTL::CreateSystemDefaultDevice();
         mtl->retain();
         devices->release();
+#endif
 
+#if PLUME_IOS
+        if (mtl == nullptr) {
+            return;
+        }
+#endif
         const std::string deviceName(mtl->name()->utf8String());
         description.name = deviceName;
+#if PLUME_IOS
+        description.type = RenderDeviceType::INTEGRATED;
+#else
         description.type = mapDeviceType(mtl->location());
+#endif
         description.driverVersion = 1; // Unavailable
         description.vendor = mtl->supportsFamily(MTL::GPUFamilyApple1) ? RenderDeviceVendor::APPLE : getRenderDeviceVendor(mtl->registryID());
         description.dedicatedVideoMemory = mtl->recommendedMaxWorkingSetSize();
@@ -3855,6 +3874,11 @@ namespace plume {
     }
 
     MetalDevice::~MetalDevice() {
+#if PLUME_IOS
+        if (mtl == nullptr) {
+            return;
+        }
+#endif
         MetalAutoreleasePool releasePool;
         if (timestampCounterSet != nullptr) {
             timestampCounterSet->release();
@@ -4193,11 +4217,19 @@ namespace plume {
         capabilities.shaderFormat = RenderShaderFormat::METAL;
 
         // Fill device names.
+#if PLUME_IOS
+        MTL::Device* device = MTL::CreateSystemDefaultDevice();
+        if (device != nullptr) {
+            deviceNames.emplace_back(device->name()->utf8String());
+            device->release();
+        }
+#else
         const NS::Array* devices = MTL::CopyAllDevices();
         for (NS::UInteger i = 0; i < devices->count(); i++) {
             NS::String* deviceName = ((MTL::Device *)devices->object(i))->name();
             deviceNames.push_back(std::string(deviceName->utf8String()));
         }
+#endif
     }
 
     MetalInterface::~MetalInterface() {}

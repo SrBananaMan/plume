@@ -7,8 +7,13 @@
 
 #include "plume_apple.h"
 
+#if IOS
+#import <UIKit/UIKit.h>
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <Foundation/Foundation.h>
+#if !IOS
 #import <IOKit/IOKitLib.h>
 
 static uint32_t plumeGetEntryProperty(io_registry_entry_t entry, CFStringRef propertyName) {
@@ -27,9 +32,13 @@ static uint32_t plumeGetEntryProperty(io_registry_entry_t entry, CFStringRef pro
 
     return value;
 }
+#endif
 
 namespace plume {
     RenderDeviceVendor getRenderDeviceVendor(uint64_t registryID) {
+#if IOS
+        return RenderDeviceVendor::APPLE;
+#else
         io_service_t entry = IOServiceGetMatchingService(MACH_PORT_NULL, IORegistryEntryIDMatching(registryID));
 
         if (entry) {
@@ -44,8 +53,10 @@ namespace plume {
         }
         
         return RenderDeviceVendor::UNKNOWN;
+#endif
     }
 
+#if !IOS
     CGFloat getScaleFactor(NSWindow *nsWindow) {
 #ifdef PLUME_APPLE_RETINA_ENABLED
         return [nsWindow backingScaleFactor];
@@ -54,6 +65,8 @@ namespace plume {
 #endif
     }
 
+#endif
+
     // MARK: - CocoaWindow
 
     CocoaWindow::CocoaWindow(void* window)
@@ -61,19 +74,33 @@ namespace plume {
         cachedAttributes = {0, 0, 0, 0};
 
         if ([NSThread isMainThread]) {
+#if IOS
+            UIWindow *uiWindow = (__bridge UIWindow *)windowHandle;
+            CGRect contentFrame = uiWindow.bounds;
+#ifdef PLUME_APPLE_RETINA_ENABLED
+            CGFloat scaleFactor = uiWindow.screen.scale;
+#else
+            CGFloat scaleFactor = 1.0f;
+#endif
+#else
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             NSRect contentFrame = [[nsWindow contentView] frame];
             CGFloat scaleFactor = getScaleFactor(nsWindow);
+#endif
 
             cachedAttributes.x = (int)round(contentFrame.origin.x);
             cachedAttributes.y = (int)round(contentFrame.origin.y);
             cachedAttributes.width = (int)round(contentFrame.size.width * scaleFactor);
             cachedAttributes.height = (int)round(contentFrame.size.height * scaleFactor);
 
+#if IOS
+            cachedRefreshRate.store((int)uiWindow.screen.maximumFramesPerSecond);
+#else
             NSScreen *screen = [nsWindow screen];
             if (@available(macOS 12.0, *)) {
                 cachedRefreshRate.store((int)[screen maximumFramesPerSecond]);
             }
+#endif
         } else {
             updateWindowAttributesInternal(true);
             updateRefreshRateInternal(true);
@@ -84,9 +111,19 @@ namespace plume {
 
     void CocoaWindow::updateWindowAttributesInternal(bool forceSync) {
         auto updateBlock = ^{
+#if IOS
+            UIWindow *uiWindow = (__bridge UIWindow *)windowHandle;
+            CGRect contentFrame = uiWindow.bounds;
+#ifdef PLUME_APPLE_RETINA_ENABLED
+            CGFloat scaleFactor = uiWindow.screen.scale;
+#else
+            CGFloat scaleFactor = 1.0f;
+#endif
+#else
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             NSRect contentFrame = [[nsWindow contentView] frame];
             CGFloat scaleFactor = getScaleFactor(nsWindow);
+#endif
 
             std::lock_guard<std::mutex> lock(attributesMutex);
             cachedAttributes.x = (int)round(contentFrame.origin.x);
@@ -104,11 +141,16 @@ namespace plume {
 
     void CocoaWindow::updateRefreshRateInternal(bool forceSync) {
         auto updateBlock = ^{
+#if IOS
+            UIWindow *uiWindow = (__bridge UIWindow *)windowHandle;
+            cachedRefreshRate.store((int)uiWindow.screen.maximumFramesPerSecond);
+#else
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             NSScreen *screen = [nsWindow screen];
             if (@available(macOS 12.0, *)) {
                 cachedRefreshRate.store((int)[screen maximumFramesPerSecond]);
             }
+#endif
         };
 
         if (forceSync) {
@@ -120,9 +162,19 @@ namespace plume {
 
     void CocoaWindow::getWindowAttributes(CocoaWindowAttributes* attributes) const {
         if ([NSThread isMainThread]) {
+#if IOS
+            UIWindow *uiWindow = (__bridge UIWindow *)windowHandle;
+            CGRect contentFrame = uiWindow.bounds;
+#ifdef PLUME_APPLE_RETINA_ENABLED
+            CGFloat scaleFactor = uiWindow.screen.scale;
+#else
+            CGFloat scaleFactor = 1.0f;
+#endif
+#else
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             NSRect contentFrame = [[nsWindow contentView] frame];
             CGFloat scaleFactor = getScaleFactor(nsWindow);
+#endif
 
             {
                 std::lock_guard<std::mutex> lock(attributesMutex);
@@ -145,6 +197,12 @@ namespace plume {
 
     int CocoaWindow::getRefreshRate() const {
         if ([NSThread isMainThread]) {
+#if IOS
+            UIWindow *uiWindow = (__bridge UIWindow *)windowHandle;
+            int freshRate = (int)uiWindow.screen.maximumFramesPerSecond;
+            const_cast<CocoaWindow*>(this)->cachedRefreshRate.store(freshRate);
+            return freshRate;
+#else
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             NSScreen *screen = [nsWindow screen];
 
@@ -155,6 +213,7 @@ namespace plume {
             }
 
             return cachedRefreshRate.load();
+#endif
         } else {
             int rate = cachedRefreshRate.load();
 
@@ -165,6 +224,7 @@ namespace plume {
     }
 
     void CocoaWindow::toggleFullscreen() {
+#if !IOS
         if ([NSThread isMainThread]) {
             NSWindow *nsWindow = (__bridge NSWindow *)windowHandle;
             [nsWindow toggleFullScreen:NULL];
@@ -174,5 +234,6 @@ namespace plume {
                 [nsWindow toggleFullScreen:NULL];
             });
         }
+#endif
     }
 }
